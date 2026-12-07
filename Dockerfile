@@ -17,6 +17,7 @@ ENV PYTHONUNBUFFERED=1 \
     UV_LINK_MODE=copy \
     UV_PYTHON_DOWNLOADS=never \
     UV_PROJECT_ENVIRONMENT=/opt/venv \
+    UV_CACHE_DIR=/tmp/uv-cache \
     HOME=/data \
     FCC_OPEN_BROWSER=0
 
@@ -50,7 +51,11 @@ COPY --from=ghcr.io/astral-sh/uv:0.13.13 /uv /uvx /bin/
 
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-install-project --no-dev
+# The uv cache defaults to $HOME/.cache/uv, and HOME is /data, which the
+# runtime bind-mounts over: without this the wheels ship in the layer as
+# permanently unreachable bytes.
+RUN uv sync --frozen --no-install-project --no-dev \
+    && rm -rf /tmp/uv-cache
 
 COPY LICENSE ./
 COPY docker ./docker

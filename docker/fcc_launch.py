@@ -19,12 +19,23 @@ from fastapi import HTTPException, Request
 _ENABLED_VALUES = {"1", "true", "yes", "on"}
 _DISABLED_VALUES = {"", "0", "false", "no", "off"}
 
+# Tailscale and carrier NAT hand out 100.64.0.0/10, which ipaddress does not
+# classify as private even though it is unroutable.
+_CGNAT = ipaddress.ip_network("100.64.0.0/10")
+
 
 def _is_private(host: str | None) -> bool:
+    """Loopback, RFC1918, link-local, IPv6 ULA or CGNAT."""
+
     try:
-        return ipaddress.ip_address(host or "").is_private
+        address = ipaddress.ip_address((host or "").strip())
     except ValueError:
         return False
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+        address = address.ipv4_mapped
+    if isinstance(address, ipaddress.IPv4Address) and address in _CGNAT:
+        return True
+    return address.is_private
 
 
 def _same_origin(request: Request) -> bool:
@@ -50,16 +61,26 @@ def _guard(request: Request) -> None:
 
 
 def _install_guard() -> None:
+    # Patch the shared module *before* anything imports the routers: the
+    # code-session router captures the guard through Depends() at import time,
+    # so patching it afterwards leaves those routes on the loopback-only
+    # guard and the Admin UI's code pages answer 403 over the LAN.
+    from free_claude_code.api import admin_security
+
+    if not hasattr(admin_security, "require_loopback_admin"):
+        print(
+            "warning: free_claude_code.api.admin_security no longer defines "
+            "require_loopback_admin; leaving the Admin UI loopback-only.",
+            file=sys.stderr,
+        )
+        return
+
+    admin_security.require_loopback_admin = _guard
+
     from free_claude_code.api import admin_routes, code_sessions_routes
 
     for module in (admin_routes, code_sessions_routes):
-        if "require_loopback_admin" not in vars(module):
-            print(
-                f"warning: {module.__name__} no longer defines "
-                "require_loopback_admin; Admin may stay loopback-only.",
-                file=sys.stderr,
-            )
-        # Runtime monkeypatch: both routers look the guard up in their globals.
+        # The admin routes call the guard directly, so keep their global in step.
         vars(module)["require_loopback_admin"] = _guard
     print("Admin UI remote access enabled for private clients.", file=sys.stderr)
 

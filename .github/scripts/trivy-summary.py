@@ -57,8 +57,12 @@ def main(path):
         source = source_of(result.get("Target"))
         for vuln in result.get("Vulnerabilities") or []:
             key = (vuln.get("VulnerabilityID"), vuln.get("PkgName"), vuln.get("InstalledVersion"))
+            # Trivy can emit a null or unexpected Severity; both the summary
+            # line and SEVERITY_ORDER.index() assume one of the five names.
+            severity = vuln.get("Severity")
+            severity = severity.upper() if isinstance(severity, str) else "UNKNOWN"
             findings[key] = {
-                "severity": vuln.get("Severity", "UNKNOWN"),
+                "severity": severity if severity in SEVERITY_ORDER else "UNKNOWN",
                 "package": vuln.get("PkgName", "?"),
                 "installed": vuln.get("InstalledVersion", "?"),
                 "fixed": vuln.get("FixedVersion") or "",
@@ -71,10 +75,14 @@ def main(path):
     fixed_by_source = collections.Counter(f["source"] for f in findings.values() if f["fixed"])
 
     total = len(findings)
+    counts = ", ".join(
+        f"{by_severity[s]} {s.lower()}" for s in SEVERITY_ORDER if by_severity.get(s)
+    )
     print("## Image vulnerabilities\n")
-    print(f"**{total}** unique findings in `{report.get('ArtifactName', 'the image')}`: "
-          + ", ".join(f"{by_severity.get(s, 0)} {s.lower()}" for s in SEVERITY_ORDER if by_severity.get(s))
-          + ". Report only — this never blocks the build.\n")
+    print(
+        f"**{total}** unique findings in `{report.get('ArtifactName', 'the image')}`"
+        f": {counts or 'none'}. Report only — this never blocks the build.\n"
+    )
 
     print("| Severity | Unique | With a published fix |")
     print("| --- | ---: | ---: |")
