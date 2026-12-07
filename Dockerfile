@@ -1,0 +1,62 @@
+#
+# Free Claude Code as a headless server container.
+# Build:  docker build -t free-claude-code:latest .
+# Run:    docker compose up -d
+#
+
+FROM node:24-slim AS node
+
+FROM python:3.14.10-slim
+
+# Upstream pins Python 3.14.10, so uv must use the base interpreter rather
+# than downloading one.
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app/src \
+    PATH=/opt/venv/bin:$PATH \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_PROJECT_ENVIRONMENT=/opt/venv \
+    HOME=/data \
+    FCC_OPEN_BROWSER=0
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        git \
+        gosu \
+        libstdc++6 \
+        tini \
+    && rm -rf /var/lib/apt/lists/*
+
+# Node runtime for the bundled Claude Code and Codex agent CLIs.
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && npm install -g --allow-scripts=@anthropic-ai/claude-code \
+        @openai/codex@0.174.0 @anthropic-ai/claude-code@2.1.337 \
+    && claude --version \
+    && codex --version \
+    && npm cache clean --force
+
+COPY --from=ghcr.io/astral-sh/uv:0.13.13 /uv /uvx /bin/
+
+WORKDIR /app
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-install-project --no-dev
+
+COPY src ./src
+COPY LICENSE ./
+COPY docker ./docker
+
+RUN groupadd --gid 1000 fcc \
+    && useradd --uid 1000 --gid 1000 --home-dir /data --shell /usr/sbin/nologin fcc \
+    && mkdir -p /data /workspace \
+    && chown -R 1000:1000 /data /workspace
+
+EXPOSE 8082
+
+HEALTHCHECK --interval=30s --timeout=10s --start-period=45s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8082/health', timeout=5)"
+
+ENTRYPOINT ["/usr/bin/tini", "--", "/app/docker/fcc_entrypoint.sh"]

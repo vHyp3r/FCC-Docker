@@ -1,0 +1,317 @@
+From baae3f7758fed959b4044204dc4e2f1bdfa28428 Mon Sep 17 00:00:00 2001
+From: Codebuff <noreply@codebuff.com>
+Date: Mon, 7 Dec 2026 00:01:35 +0000
+Subject: [PATCH 1/2] Publish the image to Docker Hub when its credentials are
+ set
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Docker Hub is the registry Docker clients use by default, so a public
+image there can be pulled on CasaOS without a registry prefix. The
+publish is opt-in: it needs DOCKERHUB_USERNAME and DOCKERHUB_TOKEN, and
+is skipped when either is absent or on pull requests.
+
+🤖 Generated with Codebuff
+Co-Authored-By: Codebuff <noreply@codebuff.com>
+---
+ .env.example                 |  1 +
+ .github/workflows/docker.yml | 35 +++++++++++++++++++++++++++++++++--
+ DOCKER.md                    | 20 ++++++++++++++++++++
+ docker-compose.yml           |  5 +++--
+ 4 files changed, 57 insertions(+), 4 deletions(-)
+
+diff --git a/.env.example b/.env.example
+index b681c25..97f679b 100644
+--- a/.env.example
++++ b/.env.example
+@@ -6,6 +6,7 @@
+ 
+ # Image to run. Pin a release instead of tracking latest if you prefer.
+ # FCC_IMAGE=ghcr.io/alishahryar1/free-claude-code:1.2.3
++# FCC_IMAGE=your-dockerhub-name/free-claude-code:latest
+ 
+ # Parent folder for the config and workspace volumes.
+ # CasaOS default is /DATA/AppData/fcc. For plain Docker use ./data
+diff --git a/.github/workflows/docker.yml b/.github/workflows/docker.yml
+index a8a1b17..5584838 100644
+--- a/.github/workflows/docker.yml
++++ b/.github/workflows/docker.yml
+@@ -26,6 +26,30 @@ jobs:
+       - name: Set up Buildx
+         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+ 
++      # GHCR always; Docker Hub too when both of its secrets are configured.
++      # The token stays inside this step instead of the job environment.
++      - name: Resolve image names
++        id: images
++        env:
++          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
++          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
++          REPOSITORY: ${{ github.repository }}
++        run: |
++          set -euo pipefail
++          images="ghcr.io/${REPOSITORY}"
++          hub=false
++          if [ -n "${DOCKERHUB_USERNAME:-}" ] && [ -n "${DOCKERHUB_TOKEN:-}" ]; then
++            hub=true
++            images="$(printf '%s\n%s' "$images" \
++              "docker.io/${DOCKERHUB_USERNAME}/${REPOSITORY#*/}")"
++          fi
++          {
++            echo "list<<EOF"
++            echo "$images"
++            echo "EOF"
++            echo "hub=$hub"
++          } >> "$GITHUB_OUTPUT"
++
+       - name: Log in to GHCR
+         if: github.event_name != 'pull_request'
+         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+@@ -34,12 +58,19 @@ jobs:
+           username: ${{ github.actor }}
+           password: ${{ secrets.GITHUB_TOKEN }}
+ 
+-      # metadata-action lowercases the image name, which GHCR requires.
++      - name: Log in to Docker Hub
++        if: steps.images.outputs.hub == 'true' && github.event_name != 'pull_request'
++        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
++        with:
++          username: ${{ secrets.DOCKERHUB_USERNAME }}
++          password: ${{ secrets.DOCKERHUB_TOKEN }}
++
++      # metadata-action lowercases image names, which both registries require.
+       - name: Docker metadata
+         id: meta
+         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302
+         with:
+-          images: ghcr.io/${{ github.repository }}
++          images: ${{ steps.images.outputs.list }}
+           tags: |
+             type=ref,event=branch
+             type=ref,event=tag
+diff --git a/DOCKER.md b/DOCKER.md
+index 2110231..8f018b4 100644
+--- a/DOCKER.md
++++ b/DOCKER.md
+@@ -41,6 +41,25 @@ Published tags: `latest` (default branch), `main`, `sha-<short>` for every
+ published build, and `vX.Y.Z` / `X.Y.Z` / `X.Y` for `v*` tags. Images are
+ built for `linux/amd64` only.
+ 
++### Docker Hub (optional)
++
++The same tags also go to Docker Hub when the repository has both secrets set:
++
++| Secret | Value |
++| --- | --- |
++| `DOCKERHUB_USERNAME` | Your Docker Hub account name |
++| `DOCKERHUB_TOKEN` | Access token with **Read & Write** scope |
++
++Without them the workflow publishes to GHCR only. With them you can pull
++without a registry prefix, which is what CasaOS uses by default:
++
++```bash
++docker pull <dockerhub-user>/free-claude-code:latest
++```
++
++Keep the repository public (Docker Hub → Repositories → the repo → visibility),
++or CasaOS will need credentials to pull it.
++
+ The first push creates a **private** GHCR package. Either make it public
+ (GitHub → your profile → **Packages** → `free-claude-code` → **Package
+ settings** → **Change visibility** → Public), or sign the NAS in first:
+@@ -187,6 +206,7 @@ NAS user differs.
+ | Admin loads, requests fail `401`/`5xx` | No provider key, or key rejected; check `docker compose logs -f` |
+ | `port is already in use` | Set `FCC_HOST_PORT` to a free port |
+ | `manifest unknown` or `denied` on pull | GHCR package is private: `docker login ghcr.io`, or make it public |
++| Docker Hub push: `denied` / `insufficient_scope` | `DOCKERHUB_TOKEN` lacks **Read & Write**, or `DOCKERHUB_USERNAME` is wrong |
+ | Container exits at start | `docker compose logs` — usually a volume permission or port clash |
+ | Agent cannot write files | Files in `/workspace` not owned by UID 1000 |
+ | Code sessions unavailable | Codex CLI missing from `PATH` (it is bundled) or no model selected |
+diff --git a/docker-compose.yml b/docker-compose.yml
+index 0eff864..c03e2ed 100644
+--- a/docker-compose.yml
++++ b/docker-compose.yml
+@@ -2,8 +2,9 @@ name: free-claude-code
+ 
+ services:
+   fcc:
+-    # Pulled from GHCR by default. `docker compose up -d --build` builds locally
+-    # and tags the result with this same name. Set FCC_IMAGE for a fork or tag.
++    # Pulled from GHCR by default. Set FCC_IMAGE for a fork, a tag, or a
++    # Docker Hub image such as your-name/free-claude-code:latest.
++    # `docker compose up -d --build` builds locally under this same name.
+     image: ${FCC_IMAGE:-ghcr.io/alishahryar1/free-claude-code:latest}
+     build:
+       context: .
+-- 
+2.43.0
+
+
+From fee54c7083540707c42f1a65e63222d390187641 Mon Sep 17 00:00:00 2001
+From: Codebuff <noreply@codebuff.com>
+Date: Mon, 7 Dec 2026 00:08:49 +0000
+Subject: [PATCH 2/2] Show the Docker Hub image name in the CasaOS walkthrough
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+The walkthrough only named the GHCR image, so pulling the Docker Hub
+build looked unsupported. Both names now appear in the pull step, the
+CasaOS image field, the compose import and the pin example, and the tag
+list that applies to both registries sits above the registry sections
+instead of under Docker Hub.
+
+🤖 Generated with Codebuff
+Co-Authored-By: Codebuff <noreply@codebuff.com>
+---
+ DOCKER.md | 75 ++++++++++++++++++++++++++++++++++---------------------
+ 1 file changed, 47 insertions(+), 28 deletions(-)
+
+diff --git a/DOCKER.md b/DOCKER.md
+index 8f018b4..f219346 100644
+--- a/DOCKER.md
++++ b/DOCKER.md
+@@ -23,9 +23,12 @@ Limits are set by each provider and change over time.
+ 
+ ## Pull and start (on the NAS, over SSH)
+ 
+-`.github/workflows/docker.yml` builds this image, starts the container, checks
+-`/health` and the Admin UI, then publishes it to GHCR on every push to `main`
+-and every `v*` tag.
++`.github/workflows/docker.yml` builds this image, starts the container and
++checks `/health` and the Admin UI, then publishes it on every push to `main`
++and every `v*` tag — to GHCR always, and to Docker Hub as well when the
++repository has both Docker Hub secrets set (see [Docker Hub](#docker-hub)).
++
++From GHCR, which is what the compose file uses by default:
+ 
+ ```bash
+ git clone https://github.com/Alishahryar1/free-claude-code.git   # for docker-compose.yml
+@@ -39,43 +42,50 @@ Then open `http://<nas-ip>:8082/admin`.
+ 
+ Published tags: `latest` (default branch), `main`, `sha-<short>` for every
+ published build, and `vX.Y.Z` / `X.Y.Z` / `X.Y` for `v*` tags. Images are
+-built for `linux/amd64` only.
++built for `linux/amd64` only; both registries receive the same build.
+ 
+-### Docker Hub (optional)
++The first push creates a **private** GHCR package. Either make it public
++(GitHub → your profile → **Packages** → `free-claude-code` → **Package
++settings** → **Change visibility** → Public), or sign the NAS in first:
+ 
+-The same tags also go to Docker Hub when the repository has both secrets set:
++```bash
++echo "$GHCR_TOKEN" | docker login ghcr.io -u <github-user> --password-stdin
++```
++
++`GHCR_TOKEN` only needs the `read:packages` scope.
++
++### Docker Hub
++
++When the repository has both of these secrets, the same tags also go to Docker
++Hub, whose image names need no registry prefix — the form CasaOS's image field
++expects:
+ 
+ | Secret | Value |
+ | --- | --- |
+ | `DOCKERHUB_USERNAME` | Your Docker Hub account name |
+ | `DOCKERHUB_TOKEN` | Access token with **Read & Write** scope |
+ 
+-Without them the workflow publishes to GHCR only. With them you can pull
+-without a registry prefix, which is what CasaOS uses by default:
+-
+-```bash
+-docker pull <dockerhub-user>/free-claude-code:latest
+-```
+-
+-Keep the repository public (Docker Hub → Repositories → the repo → visibility),
+-or CasaOS will need credentials to pull it.
+-
+-The first push creates a **private** GHCR package. Either make it public
+-(GitHub → your profile → **Packages** → `free-claude-code` → **Package
+-settings** → **Change visibility** → Public), or sign the NAS in first:
++Without them the workflow publishes to GHCR only, and the image keeps its
++`ghcr.io/` prefix.
+ 
+ ```bash
+-echo "$GHCR_TOKEN" | docker login ghcr.io -u <github-user> --password-stdin
++git clone https://github.com/Alishahryar1/free-claude-code.git
++cd free-claude-code
++echo 'FCC_IMAGE=<dockerhub-user>/free-claude-code:latest' >> .env
++docker compose pull
++docker compose up -d
+ ```
+ 
+-`GHCR_TOKEN` only needs the `read:packages` scope.
++`FCC_IMAGE` is what retargets the compose file; without it, `docker compose
++pull` fetches the GHCR image. Check the repository is public (Docker Hub →
++**Repositories** → the repo → visibility), or CasaOS will need credentials.
+ 
+ ### Build it yourself instead
+ 
+ ```bash
+ git clone https://github.com/Alishahryar1/free-claude-code.git
+ cd free-claude-code
+-docker compose up -d --build   # tags the result ghcr.io/alishahryar1/free-claude-code:latest
++docker compose up -d --build   # tags the result with the compose `image:`
+ ```
+ 
+ Without a checkout:
+@@ -85,12 +95,17 @@ docker build -t ghcr.io/alishahryar1/free-claude-code:latest \
+   https://github.com/Alishahryar1/free-claude-code.git
+ ```
+ 
++Tag it as `<dockerhub-user>/free-claude-code:latest` instead to push it to
++Docker Hub yourself.
++
+ ## CasaOS
+ 
+ **Option A — CasaOS UI, using the published image.**
+ 
+ 1. CasaOS → **+** → **Install a customized app**.
+-2. Image: `ghcr.io/alishahryar1/free-claude-code:latest`
++2. Image: `ghcr.io/alishahryar1/free-claude-code:latest`, or
++   `<dockerhub-user>/free-claude-code:latest` when it is published on Docker
++   Hub — CasaOS resolves bare names against Docker Hub, so no prefix is needed.
+ 3. Port: host `8082` → container `8082`
+ 4. Volumes:
+    - `/DATA/AppData/fcc/config` → `/data`
+@@ -102,8 +117,11 @@ docker build -t ghcr.io/alishahryar1/free-claude-code:latest \
+ 6. Install, then open `http://<nas-ip>:8082/admin`.
+ 
+ **Option B — CasaOS Compose import.** CasaOS can import this repo's
+-`docker-compose.yml`, but it does not build or pull for you. Run
+-`docker pull ghcr.io/alishahryar1/free-claude-code:latest` first, then import.
++`docker-compose.yml`, but it does not build or pull for you. Pull the image
++first: `docker pull ghcr.io/alishahryar1/free-claude-code:latest`, or, for
++Docker Hub, `docker pull <dockerhub-user>/free-claude-code:latest` and change
++the file's `image:` line to that name — the default `${FCC_IMAGE:-…}` is the
++GHCR image — before importing.
+ 
+ The compose file already carries `x-casaos` metadata, so CasaOS shows the app
+ with an icon and opens `/admin` when you click it.
+@@ -170,8 +188,9 @@ docker compose pull
+ docker compose up -d
+ ```
+ 
+-Pin a release instead of tracking `latest` by setting
+-`FCC_IMAGE=ghcr.io/alishahryar1/free-claude-code:1.2.3` in `.env`.
++Pin a release instead of tracking `latest` by setting `FCC_IMAGE` in `.env`,
++for example `ghcr.io/alishahryar1/free-claude-code:1.2.3` or
++`<dockerhub-user>/free-claude-code:0.1.0`.
+ 
+ ## Security
+ 
+@@ -205,7 +224,7 @@ NAS user differs.
+ | `403 Admin UI is local-only` | `FCC_ALLOW_REMOTE_ADMIN` is `0`/unset |
+ | Admin loads, requests fail `401`/`5xx` | No provider key, or key rejected; check `docker compose logs -f` |
+ | `port is already in use` | Set `FCC_HOST_PORT` to a free port |
+-| `manifest unknown` or `denied` on pull | GHCR package is private: `docker login ghcr.io`, or make it public |
++| `manifest unknown` or `denied` on pull | Image is private: `docker login ghcr.io` for GHCR, or make the GHCR package / Docker Hub repository public |
+ | Docker Hub push: `denied` / `insufficient_scope` | `DOCKERHUB_TOKEN` lacks **Read & Write**, or `DOCKERHUB_USERNAME` is wrong |
+ | Container exits at start | `docker compose logs` — usually a volume permission or port clash |
+ | Agent cannot write files | Files in `/workspace` not owned by UID 1000 |
+-- 
+2.43.0
+

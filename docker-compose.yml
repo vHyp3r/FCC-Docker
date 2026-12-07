@@ -1,0 +1,53 @@
+name: free-claude-code
+
+services:
+  fcc:
+    # Pulled from GHCR by default. `docker compose up -d --build` builds locally
+    # and tags the result with this same name. Set FCC_IMAGE for a fork or tag.
+    image: ${FCC_IMAGE:-ghcr.io/alishahryar1/free-claude-code:latest}
+    build:
+      context: .
+    container_name: free-claude-code
+    restart: unless-stopped
+    stop_grace_period: 30s
+    ports:
+      # FCC_HOST_PORT is only the host side; the container always listens on 8082.
+      - "${FCC_HOST_PORT:-8082}:8082"
+    volumes:
+      # Config, API keys and SQLite state. Back this up.
+      - "${FCC_DATA_DIR:-/DATA/AppData/fcc}/config:/data"
+      # Working directory for coding agents launched inside the container.
+      - "${FCC_DATA_DIR:-/DATA/AppData/fcc}/workspace:/workspace"
+    working_dir: /workspace
+    environment:
+      TZ: "${TZ:-UTC}"
+      # The Admin UI is loopback-only upstream and a published port always
+      # looks remote, so this allows LAN clients (RFC1918, CGNAT/Tailscale,
+      # link-local). Set to 0 for upstream's loopback-only behaviour.
+      FCC_ALLOW_REMOTE_ADMIN: "${FCC_ALLOW_REMOTE_ADMIN:-1}"
+      # Never try to launch a desktop browser inside the container.
+      FCC_OPEN_BROWSER: "0"
+      # Optional Svix key for signed outbound webhooks (see .env.example).
+      SVIX_API_KEY: "${SVIX_API_KEY:-}"
+
+x-casaos:
+  architectures:
+    - amd64
+  main: fcc
+  title:
+    en_us: Free Claude Code
+  tagline:
+    en_us: Free-tier AI coding agent gateway
+  description:
+    en_us: >-
+      Routes Claude Code, Codex and other coding agents to free-tier AI
+      providers. Run it on your server and point any Anthropic-, OpenAI- or
+      Gemini-compatible client at it.
+  developer: Alishahryar1
+  author: Alishahryar1
+  category: AI
+  icon: https://raw.githubusercontent.com/Alishahryar1/free-claude-code/main/src/free_claude_code/assets/app-icon.png
+  thumbnail: https://raw.githubusercontent.com/Alishahryar1/free-claude-code/main/assets/pic.png
+  port_map: "8082"
+  scheme: http
+  index: /admin

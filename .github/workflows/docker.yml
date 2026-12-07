@@ -1,0 +1,123 @@
+name: Docker image
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: docker-image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    name: Build, smoke test, publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # metadata-action lowercases the image name, which GHCR requires.
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=tag
+            type=ref,event=pr
+            type=sha,format=short
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build image
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: .
+          platforms: linux/amd64
+          # Pull requests are only exercised locally; main and tags are published.
+          push: ${{ github.event_name != 'pull_request' }}
+          load: ${{ github.event_name == 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Make the image available locally
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+          PUSHED: ${{ github.event_name != 'pull_request' }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          image="$(printf '%s\n' "$TAGS" | head -n1)"
+          if [ "$PUSHED" = "true" ]; then
+            # Pulling the published tag also proves it is readable.
+            docker pull "$image"
+            echo "published $image $DIGEST"
+          fi
+          docker tag "$image" fcc:ci
+
+      - name: Start container
+        run: |
+          mkdir -p "$RUNNER_TEMP/config"
+          docker run -d --name fcc -p 8082:8082 \
+            -e FCC_ALLOW_REMOTE_ADMIN=1 \
+            -v "$RUNNER_TEMP/config:/data" \
+            fcc:ci
+
+      - name: Wait for /health
+        run: |
+          set -euo pipefail
+          for _ in $(seq 1 60); do
+            state=$(docker inspect --format '{{.State.Health.Status}}' fcc)
+            if [ "$state" = "healthy" ]; then
+              echo "container healthy"
+              exit 0
+            fi
+            sleep 3
+          done
+          docker inspect --format '{{json .State.Health}}' fcc || true
+          docker logs fcc || true
+          exit 1
+
+      - name: Check Admin UI, API and remote-admin guard
+        run: |
+          set -euo pipefail
+          admin=$(curl -s -o /dev/null -w '%{http_code}' \
+            -H 'Host: 192.168.1.50:8082' http://127.0.0.1:8082/admin)
+          test "$admin" = "200"
+          curl -fsS 'http://127.0.0.1:8082/v1/models?view=messages' -o "$RUNNER_TEMP/models.json"
+          grep -q nvidia_nim "$RUNNER_TEMP/models.json"
+          cross=$(curl -s -o /dev/null -w '%{http_code}' \
+            -H 'Host: 192.168.1.50:8082' -H 'Origin: http://evil.example' \
+            http://127.0.0.1:8082/admin/api/status)
+          test "$cross" = "403"
+          test "$(docker exec fcc id -u)" = "1000"
+          echo "Admin and API reachable from the LAN, cross-origin refused, uid 1000"
+
+      - name: Logs and cleanup
+        if: always()
+        run: |
+          docker logs fcc 2>&1 | tail -n 100 || true
+          docker rm -f fcc || true
