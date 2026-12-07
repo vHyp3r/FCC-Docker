@@ -43,7 +43,10 @@ RUN echo "apt layer cache bust: $APT_CACHE_BUST" \
         tini \
     && rm -rf /var/lib/apt/lists/*
 
-# Node runtime for the bundled Claude Code and Codex agent CLIs.
+# Node runtime for the bundled Claude Code, Codex and Copilot CLIs. The
+# Copilot CLI must stay at COPILOT_CLI_VERSION in
+# src/free_claude_code/providers/github_copilot/native_cli.py: the Admin UI's
+# Connect flow refuses any other version, and npm's `latest` is already newer.
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
@@ -51,8 +54,10 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && npm --version \
     && npm install -g --allow-scripts=@anthropic-ai/claude-code \
         @openai/codex@0.174.0 @anthropic-ai/claude-code@2.1.337 \
+        @github/copilot@1.0.83 \
     && claude --version \
     && codex --version \
+    && copilot --version \
     && npm cache clean --force
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.13 /uv /uvx /bin/

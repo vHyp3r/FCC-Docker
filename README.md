@@ -19,6 +19,7 @@ Limits are set by each provider and change over time.
 | Python 3.14.10 + locked dependencies | Exact runtime from `uv.lock` |
 | Claude Code CLI 2.1.337 | Run an agent in the container, or Telegram/Discord |
 | Codex CLI 0.174.0 | Native browser Code sessions in the Admin UI |
+| GitHub Copilot CLI 1.0.83 | The `Providers → GitHub Copilot → Connect` device login |
 | `git`, `tini`, `gosu` | Agent workspaces, clean signals, non-root process |
 
 ## Pull and start (on the NAS, over SSH)
@@ -252,6 +253,7 @@ NAS user differs.
 | Container exits at start | `docker compose logs` — usually a volume permission or port clash |
 | Agent cannot write files | Files in `/workspace` not owned by UID 1000 |
 | Code sessions unavailable | Codex CLI missing from `PATH` (it is bundled) or no model selected |
+| GitHub Copilot Connect fails asking for CLI 1.0.83 | FCC pins the CLI build its SDK was tested against, and npm's `@github/copilot@latest` is newer. Do not `npm install -g` inside the container — recreate it from the current image, which bundles 1.0.83; the login state itself persists in `/data` |
 | `MODEL` rejected | Must be `provider/model-name`, e.g. `groq/llama-3.3-70b-versatile` |
 
 ## Image layout
