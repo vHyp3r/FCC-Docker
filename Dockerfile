@@ -6,7 +6,9 @@
 
 FROM node:26-slim AS node
 
-FROM python:3.15.2-slim
+# Must match requires-python in pyproject.toml: uv resolves the lock for that
+# interpreter and UV_PYTHON_DOWNLOADS=never keeps it from fetching another.
+FROM python:3.14.10-slim
 
 # Upstream pins Python 3.14.10, so uv must use the base interpreter rather
 # than downloading one.

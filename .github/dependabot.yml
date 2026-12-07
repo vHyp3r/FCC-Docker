@@ -18,3 +18,7 @@ updates:
     directory: "/"
     schedule:
       interval: "daily"
+    ignore:
+      # pyproject.toml pins requires-python == 3.14.10 and the image forbids
+      # interpreter downloads, so any other Python base cannot build.
+      - dependency-name: "python"
