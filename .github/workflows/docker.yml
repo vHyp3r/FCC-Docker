@@ -27,6 +27,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      # Lets the scan step read the previous run's report artifact.
+      actions: read
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -130,13 +132,49 @@ jobs:
             --no-progress \
             fcc:ci
 
+      # The baseline is the newest successful run on the default branch, so a
+      # push or pull request is judged against what main last published.
+      - name: Fetch the previous vulnerability report
+        if: always() && steps.build.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/previous"
+          previous=$(gh api \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/docker.yml/runs?branch=${{ github.event.repository.default_branch }}&status=success&per_page=20" \
+            --jq "[.workflow_runs[] | select(.id != $GITHUB_RUN_ID) | .id][0] // empty")
+          if [ -z "${previous:-}" ]; then
+            echo "No earlier successful run on the default branch yet."
+            exit 0
+          fi
+          echo "baseline run: $previous"
+          gh run download "$previous" --repo "$GITHUB_REPOSITORY" \
+            --name trivy-report --dir "$RUNNER_TEMP/previous" \
+            || echo "baseline run has no report artifact"
+
       - name: Add vulnerability counts to the summary
         if: always() && steps.build.outcome == 'success'
         continue-on-error: true
         run: |
           set -euo pipefail
+          extra=()
+          if [ -f "$RUNNER_TEMP/previous/trivy.json" ]; then
+            extra=(--previous "$RUNNER_TEMP/previous/trivy.json")
+          fi
           python3 .github/scripts/trivy-summary.py "$RUNNER_TEMP/trivy.json" \
-            >> "$GITHUB_STEP_SUMMARY"
+            "${extra[@]}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the report for the next run
+        if: always() && steps.build.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: trivy-report
+          path: ${{ runner.temp }}/trivy.json
+          retention-days: 30
+          if-no-files-found: ignore
 
       # `docker exec` starts as the image user (root), so observe the drop
       # through the entrypoint instead: the command must see uid 1000.
