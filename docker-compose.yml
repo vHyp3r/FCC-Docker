@@ -1,4 +1,4 @@
-git fetch origin docker-syncname: free-claude-code
+name: free-claude-code
 
 services:
   fcc:
