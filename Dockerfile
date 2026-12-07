@@ -6,7 +6,7 @@
 
 FROM node:24-slim AS node
 
-FROM python:3.14.10-slim
+FROM python:3.15.2-slim
 
 # Upstream pins Python 3.14.10, so uv must use the base interpreter rather
 # than downloading one.
