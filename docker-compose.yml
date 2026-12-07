@@ -2,8 +2,9 @@ name: free-claude-code
 
 services:
   fcc:
-    # Pulled from GHCR by default. `docker compose up -d --build` builds locally
-    # and tags the result with this same name. Set FCC_IMAGE for a fork or tag.
+    # Pulled from GHCR by default. Set FCC_IMAGE for a fork, a tag, or a
+    # Docker Hub image such as your-name/fcc-docker:latest.
+    # `docker compose up -d --build` builds locally under this same name.
     image: ${FCC_IMAGE:-ghcr.io/alishahryar1/free-claude-code:latest}
     build:
       context: .
@@ -27,8 +28,6 @@ services:
       FCC_ALLOW_REMOTE_ADMIN: "${FCC_ALLOW_REMOTE_ADMIN:-1}"
       # Never try to launch a desktop browser inside the container.
       FCC_OPEN_BROWSER: "0"
-      # Optional Svix key for signed outbound webhooks (see .env.example).
-      SVIX_API_KEY: "${SVIX_API_KEY:-}"
 
 x-casaos:
   architectures:

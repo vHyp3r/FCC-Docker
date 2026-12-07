@@ -26,6 +26,42 @@ jobs:
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
 
+      # GHCR always; Docker Hub too when both of its secrets are configured.
+      # The token stays inside this step instead of the job environment.
+      - name: Resolve image names
+        id: images
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          DOCKERHUB_REPOSITORY: ${{ vars.DOCKERHUB_REPOSITORY }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Both registries reject uppercase in an image name.
+          repo_lower="${REPOSITORY:-}"
+          hub_user="${DOCKERHUB_USERNAME:-}"
+          hub_repo="${DOCKERHUB_REPOSITORY:-}"
+          repo_lower="${repo_lower,,}"
+          hub_user="${hub_user,,}"
+          images="ghcr.io/${repo_lower}"
+          hub=false
+          if [ -n "$hub_user" ] && [ -n "${DOCKERHUB_TOKEN:-}" ]; then
+            hub=true
+            # Defaults to the GitHub repository name, so vHyp3r/FCC-Docker
+            # publishes to <user>/fcc-docker. Set the DOCKERHUB_REPOSITORY
+            # variable when the Docker Hub repository is named differently.
+            hub_repo="${hub_repo:-${repo_lower#*/}}"
+            hub_repo="${hub_repo,,}"
+            images="$(printf '%s\n%s' "$images" \
+              "docker.io/${hub_user}/${hub_repo}")"
+          fi
+          {
+            echo "list<<EOF"
+            echo "$images"
+            echo "EOF"
+            echo "hub=$hub"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Log in to GHCR
         if: github.event_name != 'pull_request'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
@@ -34,12 +70,19 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # metadata-action lowercases the image name, which GHCR requires.
+      - name: Log in to Docker Hub
+        if: steps.images.outputs.hub == 'true' && github.event_name != 'pull_request'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # metadata-action lowercases image names, which both registries require.
       - name: Docker metadata
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302
         with:
-          images: ghcr.io/${{ github.repository }}
+          images: ${{ steps.images.outputs.list }}
           tags: |
             type=ref,event=branch
             type=ref,event=tag
@@ -78,6 +121,15 @@ jobs:
           fi
           docker tag "$image" fcc:ci
 
+      # `docker exec` starts as the image user (root), so observe the drop
+      # through the entrypoint instead: the command must see uid 1000.
+      - name: Check the entrypoint drops privileges
+        run: |
+          set -euo pipefail
+          uid=$(docker run --rm --no-healthcheck fcc:ci id -u)
+          test "$uid" = "1000"
+          echo "entrypoint runs commands as uid $uid"
+
       - name: Start container
         run: |
           mkdir -p "$RUNNER_TEMP/config"
@@ -90,7 +142,9 @@ jobs:
         run: |
           set -euo pipefail
           for _ in $(seq 1 60); do
-            state=$(docker inspect --format '{{.State.Health.Status}}' fcc)
+            state=$(docker inspect \
+              --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' \
+              fcc)
             if [ "$state" = "healthy" ]; then
               echo "container healthy"
               exit 0
@@ -113,8 +167,7 @@ jobs:
             -H 'Host: 192.168.1.50:8082' -H 'Origin: http://evil.example' \
             http://127.0.0.1:8082/admin/api/status)
           test "$cross" = "403"
-          test "$(docker exec fcc id -u)" = "1000"
-          echo "Admin and API reachable from the LAN, cross-origin refused, uid 1000"
+          echo "Admin and API reachable from the LAN, cross-origin refused"
 
       - name: Logs and cleanup
         if: always()

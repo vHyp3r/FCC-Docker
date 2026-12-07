@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Prepare the data volume, drop privileges, then start the FCC server.
+# Prepare the data volume, drop privileges, then run the command (the FCC
+# server by default, or whatever `docker run <image> <command>` asks for).
 set -euo pipefail
 
 export HOME="${HOME:-/data}"
@@ -12,7 +13,7 @@ if [ "$(id -u)" -eq 0 ]; then
   chown -R "$FCC_UID:$FCC_GID" "$HOME"
   # Only the mount point: walking a large workspace on every start is wasteful.
   chown "$FCC_UID:$FCC_GID" /workspace 2>/dev/null || true
-  exec gosu "$FCC_UID:$FCC_GID" "$0"
+  exec gosu "$FCC_UID:$FCC_GID" "$0" "$@"
 fi
 
-exec python /app/docker/fcc_launch.py
+exec "$@"
