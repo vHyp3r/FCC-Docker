@@ -4,7 +4,7 @@
 # Run:    docker compose up -d
 #
 
-FROM node:24-slim AS node
+FROM node:26-slim AS node
 
 FROM python:3.15.2-slim
 
