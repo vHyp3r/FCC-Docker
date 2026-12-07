@@ -6,9 +6,17 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+  # Rebuild the same commit weekly so a rebuilt base image and the Debian
+  # security archive reach :latest without a code push. GitHub runs schedules
+  # in UTC and may start a few minutes late, which is fine here.
+  schedule:
+    - cron: "17 4 * * 1"
 
 concurrency:
-  group: docker-image-${{ github.ref }}
+  # Scheduled rebuilds get their own group: sharing one with the branch would
+  # let the cron cancel a publish that is already tagging, and a push cancel
+  # the weekly run half-way through its checks.
+  group: docker-image-${{ github.ref }}${{ github.event_name == 'schedule' && '-schedule' || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -88,6 +96,13 @@ jobs:
           push: false
           load: true
           tags: fcc:ci
+          # Re-resolve the base tags rather than reusing the cached layers, so
+          # a rebuilt python:3.14.10-slim digest is actually picked up.
+          pull: true
+          # Debian can publish fixes between base-image rebuilds, so the apt
+          # layer's cache is busted on the weekly run to re-run apt-get update.
+          build-args: |
+            APT_CACHE_BUST=${{ github.event_name == 'schedule' && github.run_id || '0' }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

@@ -23,11 +23,17 @@ ENV PYTHONUNBUFFERED=1 \
     HOME=/data \
     FCC_OPEN_BROWSER=0
 
+# Bump this arg to re-run the apt layer without touching the source: the
+# weekly workflow passes the run id so a rebuild picks up Debian fixes that
+# landed since the last one.
+ARG APT_CACHE_BUST=0
+
 # The base tag can lag behind Debian's security archive, so upgrade the
 # packages it ships before adding ours: this pulls the trixie point-release
 # fixes (openssl, zstd and whatever lands next) without pinning a new base
 # digest by hand.
-RUN apt-get update \
+RUN echo "apt layer cache bust: $APT_CACHE_BUST" \
+    && apt-get update \
     && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
