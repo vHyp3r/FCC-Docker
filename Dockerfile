@@ -33,6 +33,8 @@ RUN apt-get update \
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && node --version \
+    && npm --version \
     && npm install -g --allow-scripts=@anthropic-ai/claude-code \
         @openai/codex@0.174.0 @anthropic-ai/claude-code@2.1.337 \
     && claude --version \
@@ -45,9 +47,9 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-install-project --no-dev
 
-COPY src ./src
 COPY LICENSE ./
 COPY docker ./docker
+COPY src ./src
 
 RUN groupadd --gid 1000 fcc \
     && useradd --uid 1000 --gid 1000 --home-dir /data --shell /usr/sbin/nologin fcc \
@@ -55,6 +57,9 @@ RUN groupadd --gid 1000 fcc \
     && chown -R 1000:1000 /data /workspace
 
 EXPOSE 8082
+
+# The entrypoint drops privileges, then runs this command.
+CMD ["python", "/app/docker/fcc_launch.py"]
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=45s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8082/health', timeout=5)"
