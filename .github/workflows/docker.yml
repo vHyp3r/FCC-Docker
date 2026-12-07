@@ -92,6 +92,37 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      # Report only: a new CVE must never block a publish, but the counts land
+      # in the run summary so drift is visible on every push. Both steps carry
+      # continue-on-error so a Trivy outage cannot fail the job either.
+      - name: Scan the image for vulnerabilities
+        continue-on-error: true
+        env:
+          TRIVY_VERSION: 0.77.0
+        run: |
+          set -euo pipefail
+          base="https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}"
+          archive="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$archive" "$base/$archive"
+          curl -fsSL -o "$RUNNER_TEMP/checksums.txt" "$base/trivy_${TRIVY_VERSION}_checksums.txt"
+          grep " $archive\$" "$RUNNER_TEMP/checksums.txt" \
+            | (cd "$RUNNER_TEMP" && sha256sum -c -)
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" trivy
+          "$RUNNER_TEMP/trivy" image \
+            --scanners vuln \
+            --format json \
+            --output "$RUNNER_TEMP/trivy.json" \
+            --no-progress \
+            fcc:ci
+
+      - name: Add vulnerability counts to the summary
+        if: always() && steps.build.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/trivy-summary.py "$RUNNER_TEMP/trivy.json" \
+            >> "$GITHUB_STEP_SUMMARY"
+
       # `docker exec` starts as the image user (root), so observe the drop
       # through the entrypoint instead: the command must see uid 1000.
       - name: Check the entrypoint drops privileges
