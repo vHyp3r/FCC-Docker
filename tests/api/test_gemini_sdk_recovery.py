@@ -157,11 +157,16 @@ def test_sdk_recovers_and_replays_native_generation(
     with TestClient(app) as fcc:
 
         def bridge(request: httpx.Request):
-            return fcc.request(
+            # starlette 1.x's TestClient is an httpx2 client, so rebuild its
+            # response as a plain httpx one for google-genai's transport.
+            response = fcc.request(
                 request.method,
                 str(request.url),
                 content=request.content,
                 headers=request.headers,
+            )
+            return httpx.Response(
+                response.status_code, headers=response.headers, content=response.content
             )
 
         with genai.Client(
@@ -335,11 +340,16 @@ async def test_sdk_chat_automatic_tool_result_preserves_recovered_history(
     with TestClient(app) as fcc:
 
         def bridge(request: httpx.Request):
-            return fcc.request(
+            # starlette 1.x's TestClient is an httpx2 client, so rebuild its
+            # response as a plain httpx one for google-genai's transport.
+            response = fcc.request(
                 request.method,
                 str(request.url),
                 content=request.content,
                 headers=request.headers,
+            )
+            return httpx.Response(
+                response.status_code, headers=response.headers, content=response.content
             )
 
         async def async_bridge(request: httpx.Request):

@@ -20,7 +20,12 @@ ENV PYTHONUNBUFFERED=1 \
     HOME=/data \
     FCC_OPEN_BROWSER=0
 
+# The base tag can lag behind Debian's security archive, so upgrade the
+# packages it ships before adding ours: this pulls the trixie point-release
+# fixes (openssl, zstd and whatever lands next) without pinning a new base
+# digest by hand.
 RUN apt-get update \
+    && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
         git \
