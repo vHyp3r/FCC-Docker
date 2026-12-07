@@ -1,0 +1,40 @@
+# Pull-and-run Compose file for testing the published image on a server.
+#
+#   docker compose -f compose.server.yaml pull
+#   docker compose -f compose.server.yaml up -d
+#   open http://<server-ip>:8082/admin
+#
+# It runs sp6k/fcc-docker:latest from Docker Hub (no build, no checkout of the
+# source) and keeps its state in ./data next to this file. It is named
+# compose.server.yaml rather than compose.yaml so it cannot take over from
+# docker-compose.yml, which `docker compose up` would otherwise prefer.
+#
+# Pin a build instead of tracking latest whenever you want a fixed version:
+#   FCC_IMAGE=sp6k/fcc-docker:sha-ad32bcd \
+#     docker compose -f compose.server.yaml up -d
+
+name: fcc
+
+services:
+  fcc:
+    image: ${FCC_IMAGE:-sp6k/fcc-docker:latest}
+    container_name: fcc
+    restart: unless-stopped
+    stop_grace_period: 30s
+    ports:
+      # Host side only; the container always listens on 8082.
+      - "${FCC_HOST_PORT:-8082}:8082"
+    volumes:
+      # Config, API keys and SQLite state. Back this up.
+      - "${FCC_DATA_DIR:-./data}/config:/data"
+      # Working directory for coding agents launched inside the container.
+      - "${FCC_DATA_DIR:-./data}/workspace:/workspace"
+    working_dir: /workspace
+    environment:
+      TZ: "${TZ:-UTC}"
+      # The Admin UI is loopback-only upstream and a published port always
+      # looks remote, so this allows LAN clients. Set to 0 for upstream's
+      # loopback-only behaviour (the Admin UI then needs a local request).
+      FCC_ALLOW_REMOTE_ADMIN: "${FCC_ALLOW_REMOTE_ADMIN:-1}"
+      # Never try to launch a desktop browser inside the container.
+      FCC_OPEN_BROWSER: "0"

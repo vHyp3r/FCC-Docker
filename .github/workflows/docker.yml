@@ -62,21 +62,6 @@ jobs:
             echo "hub=$hub"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Log in to GHCR
-        if: github.event_name != 'pull_request'
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Log in to Docker Hub
-        if: steps.images.outputs.hub == 'true' && github.event_name != 'pull_request'
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
       # metadata-action lowercases image names, which both registries require.
       - name: Docker metadata
         id: meta
@@ -92,34 +77,20 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable={{is_default_branch}}
 
+      # Built into the local daemon only: nothing is published until every
+      # check below passes, so a broken image cannot land as :latest.
       - name: Build image
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
         with:
           context: .
           platforms: linux/amd64
-          # Pull requests are only exercised locally; main and tags are published.
-          push: ${{ github.event_name != 'pull_request' }}
-          load: ${{ github.event_name == 'pull_request' }}
-          tags: ${{ steps.meta.outputs.tags }}
+          push: false
+          load: true
+          tags: fcc:ci
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
-
-      - name: Make the image available locally
-        env:
-          TAGS: ${{ steps.meta.outputs.tags }}
-          PUSHED: ${{ github.event_name != 'pull_request' }}
-          DIGEST: ${{ steps.build.outputs.digest }}
-        run: |
-          set -euo pipefail
-          image="$(printf '%s\n' "$TAGS" | head -n1)"
-          if [ "$PUSHED" = "true" ]; then
-            # Pulling the published tag also proves it is readable.
-            docker pull "$image"
-            echo "published $image $DIGEST"
-          fi
-          docker tag "$image" fcc:ci
 
       # `docker exec` starts as the image user (root), so observe the drop
       # through the entrypoint instead: the command must see uid 1000.
@@ -168,6 +139,37 @@ jobs:
             http://127.0.0.1:8082/admin/api/status)
           test "$cross" = "403"
           echo "Admin and API reachable from the LAN, cross-origin refused"
+
+      # The registry logins sit after the checks on purpose: until this point
+      # the job has no way to write to either registry.
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Log in to Docker Hub
+        if: steps.images.outputs.hub == 'true' && github.event_name != 'pull_request'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # Publishes the exact image the checks just ran against, under every tag
+      # metadata-action computed. Pull requests stop before this step.
+      - name: Publish image
+        if: github.event_name != 'pull_request'
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          while IFS= read -r tag; do
+            [ -n "$tag" ] || continue
+            docker tag fcc:ci "$tag"
+            docker push "$tag"
+          done <<< "$TAGS"
 
       - name: Logs and cleanup
         if: always()
