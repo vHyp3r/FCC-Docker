@@ -128,13 +128,22 @@ jobs:
         if: steps.build.outcome == 'failure'
         run: |
           set -o pipefail
+          log=/tmp/build.log
+          docker buildx build --progress=plain --platform linux/amd64 --load \
+            --cache-from type=gha -t fcc:diag . 2>&1 | tee "$log" | tail -n 20 || true
           {
             echo '### Build failed - last 60 lines'
             echo '```'
-            docker buildx build --progress=plain --platform linux/amd64 --load \
-              --cache-from type=gha -t fcc:diag . 2>&1 | tail -n 60
+            tail -n 60 "$log"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          # Annotations are readable without admin rights, unlike the job log.
+          tail -n 12 "$log" | while IFS= read -r line; do
+            line=${line//'%'/'%25'}
+            line=${line//$'\r'/'%0D'}
+            line=${line//$'\n'/'%0A'}
+            echo "::error title=Build failed::$line"
+          done
           exit 1
 
       # Report only: a new CVE must never block a publish, but the counts land
