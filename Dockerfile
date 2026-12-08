@@ -31,7 +31,9 @@ ARG APT_CACHE_BUST=0
 # The base tag can lag behind Debian's security archive, so upgrade the
 # packages it ships before adding ours: this pulls the trixie point-release
 # fixes (openssl, zstd and whatever lands next) without pinning a new base
-# digest by hand.
+# digest by hand. libatomic1 is for the node binary copied below: Node 26
+# links it and the slim base does not ship it, so without it `node --version`
+# exits 127 and the npm layer fails.
 RUN echo "apt layer cache bust: $APT_CACHE_BUST" \
     && apt-get update \
     && apt-get upgrade -y \
@@ -39,6 +41,7 @@ RUN echo "apt layer cache bust: $APT_CACHE_BUST" \
         ca-certificates \
         git \
         gosu \
+        libatomic1 \
         libstdc++6 \
         tini \
     && rm -rf /var/lib/apt/lists/*
