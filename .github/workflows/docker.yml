@@ -89,6 +89,17 @@ jobs:
 
       # Built into the local daemon only: nothing is published until every
       # check below passes, so a broken image cannot land as :latest.
+      # Anonymous Docker Hub pulls are capped at 100 per hour per IP, and the
+      # hosted runners share addresses. `pull: true` resolves both base tags on
+      # every build, so without this the build fails at random with a 429 long
+      # before any of the checks run.
+      - name: Log in to Docker Hub for base pulls
+        if: steps.images.outputs.hub == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
       - name: Build image
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
@@ -224,8 +235,9 @@ jobs:
           test "$cross" = "403"
           echo "Admin and API reachable from the LAN, cross-origin refused"
 
-      # The registry logins sit after the checks on purpose: until this point
-      # the job has no way to write to either registry.
+      # GHCR stays logged out until the checks pass, so nothing before them has
+      # a credential it could push with. Docker Hub is already authenticated
+      # above, only to keep its base pulls out of the anonymous rate limit.
       - name: Log in to GHCR
         if: github.event_name != 'pull_request'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
@@ -233,13 +245,6 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Log in to Docker Hub
-        if: steps.images.outputs.hub == 'true' && github.event_name != 'pull_request'
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       # Publishes the exact image the checks just ran against, under every tag
       # metadata-action computed. Pull requests stop before this step.
