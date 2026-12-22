@@ -10,6 +10,21 @@ import pytest
 from free_claude_code.providers.github_copilot import login
 
 
+@pytest.mark.parametrize(
+    "output",
+    [
+        "Visit https://github.com/login/device and enter code abcd-1234",
+        "Enter one-time code: abcd-1234 at https://github.com/login/device",
+    ],
+)
+def test_parse_device_challenge_formats(output: str) -> None:
+    challenge = login.parse_challenge(output)
+
+    assert challenge == login.DeviceChallenge(
+        "https://github.com/login/device", "ABCD-1234"
+    )
+
+
 class Pipe(asyncio.StreamReader):
     def __init__(self) -> None:
         super().__init__()

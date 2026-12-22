@@ -14,9 +14,17 @@ from .native_cli import profile_environment, verified_cli_path
 from .types import CopilotUnavailable
 
 LOGIN_TIMEOUT_SECONDS = 15 * 60
-_CHALLENGE = re.compile(
-    r"visit\s+(https://[^\s]+/login/device)\s+and enter code\s+([A-Z0-9]{4}-[A-Z0-9]{4})",
-    re.IGNORECASE,
+_CHALLENGE_PATTERNS = (
+    re.compile(
+        r"visit\s+(?P<url>https://[^\s]+/login/device)\s+and enter code\s+"
+        r"(?P<code>[A-Z0-9]{4}-[A-Z0-9]{4})",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"enter one-time code:\s*(?P<code>[A-Z0-9]{4}-[A-Z0-9]{4})\s+at\s+"
+        r"(?P<url>https://[^\s]+/login/device)",
+        re.IGNORECASE,
+    ),
 )
 
 
@@ -27,14 +35,16 @@ class DeviceChallenge:
 
 
 def parse_challenge(text: str) -> DeviceChallenge | None:
-    match = _CHALLENGE.search(text)
-    if match is None:
-        return None
-    url, code = match.groups()
-    parsed = urlsplit(url)
-    if not parsed.hostname or parsed.username or parsed.password:
-        return None
-    return DeviceChallenge(url, code.upper())
+    for pattern in _CHALLENGE_PATTERNS:
+        match = pattern.search(text)
+        if match is None:
+            continue
+        url, code = match.group("url", "code")
+        parsed = urlsplit(url)
+        if not parsed.hostname or parsed.username or parsed.password:
+            return None
+        return DeviceChallenge(url, code.upper())
+    return None
 
 
 async def device_login(on_challenge: Callable[[DeviceChallenge], None]) -> None:
